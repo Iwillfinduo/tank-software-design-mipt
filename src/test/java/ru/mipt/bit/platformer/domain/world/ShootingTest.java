@@ -3,22 +3,60 @@ package ru.mipt.bit.platformer.domain.world;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import com.badlogic.gdx.Input;
+import ru.mipt.bit.platformer.domain.controllers.CompositeController;
+import ru.mipt.bit.platformer.domain.controllers.EnemyShootController;
 import ru.mipt.bit.platformer.domain.controllers.PlayerShootController;
+import ru.mipt.bit.platformer.domain.controllers.handlers.KeyInput;
 import ru.mipt.bit.platformer.domain.entities.*;
+import ru.mipt.bit.platformer.domain.entities.states.TankState;
 import ru.mipt.bit.platformer.util.Direction;
 
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ShootingTest {
     @Test
+    void gameLoopAppliesTheSameStateCooldownToPlayerAndEnemy() {
+        TankState slowFiring = new TankState() {
+            @Override public float movementSpeedMultiplier() { return 1f; }
+            @Override public boolean canShoot() { return true; }
+            @Override public float fireCooldownMultiplier() { return 2f; }
+        };
+        Player player = new Player(1, 1, (health, maxHealth) -> slowFiring);
+        Enemy enemy = new EnemyTank(1, 5, (health, maxHealth) -> slowFiring);
+        GameWorld world = new GameWorld(player, List.of(), List.of(enemy), -1, -1);
+        KeyInput input = Mockito.mock(KeyInput.class);
+        Mockito.when(input.isPressed(Input.Keys.SPACE)).thenReturn(true, false, true, false, true);
+        Random random = Mockito.mock(Random.class);
+        Mockito.when(random.nextFloat()).thenReturn(0f);
+        CompositeController controllers = new CompositeController(
+                new PlayerShootController(world, player, input, Input.Keys.SPACE),
+                new EnemyShootController(world, enemy, random, 1f));
+
+        controllers.executeCommands(controllers.collectCommands(0.25f));
+        assertEquals(List.of(player, enemy), world.getBullets().stream().map(Bullet::getOwner).toList());
+
+        world.liveTick(0.5f);
+        controllers.executeCommands(controllers.collectCommands(0.25f));
+        controllers.executeCommands(controllers.collectCommands(0.25f));
+        assertEquals(2, world.getBullets().size());
+        assertNull(world.shoot(enemy, Direction.LEFT));
+
+        world.liveTick(0.5f);
+        controllers.executeCommands(controllers.collectCommands(0f));
+        controllers.executeCommands(controllers.collectCommands(0.25f));
+        assertEquals(List.of(player, enemy, player, enemy),
+                world.getBullets().stream().map(Bullet::getOwner).toList());
+    }
+
+    @Test
     void playerCannotShootAgainBeforeCooldownExpires() {
         Player player = new Player(1, 1);
         GameWorld world = new GameWorld(player, List.of());
-        ru.mipt.bit.platformer.domain.controllers.handlers.KeyInput input =
-                Mockito.mock(ru.mipt.bit.platformer.domain.controllers.handlers.KeyInput.class);
+        KeyInput input = Mockito.mock(KeyInput.class);
         Mockito.when(input.isPressed(Input.Keys.SPACE)).thenReturn(true, false, true, false, true);
         PlayerShootController controller =
                 new PlayerShootController(world, player, input, Input.Keys.SPACE, 1f);

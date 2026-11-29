@@ -7,6 +7,7 @@ import com.badlogic.gdx.math.Rectangle;
 
 import static ru.mipt.bit.platformer.util.GdxGameUtils.moveRectangleAtTileCenter;
 
+/** Interpolates screen rectangles between LibGDX tile centers using domain progress in {@code [0, 1]}. */
 public class TileMovement {
 
     private final TiledMapTileLayer tileLayer;

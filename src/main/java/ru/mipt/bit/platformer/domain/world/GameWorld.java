@@ -23,6 +23,7 @@ import ru.mipt.bit.platformer.util.Direction;
 
 import static com.badlogic.gdx.math.MathUtils.isEqual;
 
+/** Domain model for cell occupancy, actions, and simulation time. */
 public class GameWorld {
     private final Player player;
     private final ArrayList<Obstacle> obstacles;
@@ -112,17 +113,19 @@ public class GameWorld {
     public int getHeight() { return height; }
 
     public Bullet shoot(Tank shooter) {
-        if (shooter == null || !shooter.isAlive()) return null;
-        Bullet bullet = shooter.shoot();
-        if (bullet == null) return null;
-        bullets.add(bullet);
-        added(bullet);
-        return bullet;
+        return shooter == null ? null : registerBullet(shooter.shoot());
+    }
+
+    /** Attempts a shot in the tank's current direction with the given base cooldown in seconds. */
+    public Bullet shoot(Tank shooter, float baseCooldown) {
+        return shooter == null ? null : registerBullet(shooter.shoot(baseCooldown));
     }
 
     public Bullet shoot(Tank shooter, Direction direction) {
-        if (shooter == null || direction == null || !shooter.isAlive()) return null;
-        Bullet bullet = shooter.shoot(direction);
+        return shooter == null ? null : registerBullet(shooter.shoot(direction));
+    }
+
+    private Bullet registerBullet(Bullet bullet) {
         if (bullet == null) return null;
         bullets.add(bullet);
         added(bullet);
@@ -151,7 +154,10 @@ public class GameWorld {
         }
     }
 
+    /** Advances weapon clocks, cell movement, and projectiles by finite non-negative seconds. */
     public void liveTick(float deltaTime) {
+        player.advanceFireCooldown(deltaTime);
+        for (Enemy enemy : enemies) enemy.advanceFireCooldown(deltaTime);
         for (Map.Entry<Tank, Float> entry : movementSpeeds.entrySet()) {
             Tank tank = entry.getKey();
             if (tank.isAlive() && !removedTanks.contains(tank)) updateMovement(tank, deltaTime, entry.getValue());
@@ -224,10 +230,15 @@ public class GameWorld {
         return Direction.RIGHT;
     }
 
+    /**
+     * Checks the half-open cell bounds {@code [0, width) x [0, height)}.
+     * A negative width represents an unbounded world.
+     */
     public boolean isInside(GridPoint2 cell) {
         return width < 0 || (cell.x >= 0 && cell.y >= 0 && cell.x < width && cell.y < height);
     }
 
+    /** Reserves both cells and starts one move if its destination is in bounds and free. */
     public boolean startMovement(Tank tank, Direction direction) {
         if (tank == null || direction == null || !tank.isAlive()
                 || removedTanks.contains(tank) || tank.isMoving()) return false;
@@ -242,8 +253,9 @@ public class GameWorld {
         return true;
     }
 
+    /** Registers a positive finite base duration in seconds per cell for {@link #liveTick(float)}. */
     public void registerMovementSpeed(Tank tank, float speed) {
-        if (tank != null && speed > 0) movementSpeeds.put(tank, speed);
+        if (tank != null && Float.isFinite(speed) && speed > 0) movementSpeeds.put(tank, speed);
     }
 
     public boolean isBlocked(GridPoint2 cell) {
@@ -269,8 +281,8 @@ public class GameWorld {
 
     public boolean updateMovement(Tank tank, float deltaTime, float movementSpeed) {
         if (tank == null || removedTanks.contains(tank) || !tank.isAlive()) return false;
-        movementSpeeds.put(tank, movementSpeed);
         boolean finished = tank.updateMovement(deltaTime, movementSpeed);
+        movementSpeeds.put(tank, movementSpeed);
         if (finished) {
             finishMovement(tank);
         }

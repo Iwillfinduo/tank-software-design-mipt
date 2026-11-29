@@ -1,10 +1,31 @@
 package ru.mipt.bit.platformer.domain.entities;
 
 import org.junit.jupiter.api.Test;
+import ru.mipt.bit.platformer.domain.entities.states.TankState;
+import ru.mipt.bit.platformer.domain.entities.states.TankStatePolicy;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class TankStateTest {
+    @Test
+    void injectedPolicyCanSelectAnotherStateAfterDamage() {
+        TankState boosted = new TankState() {
+            @Override public float movementSpeedMultiplier() { return 2f; }
+            @Override public boolean canShoot() { return true; }
+            @Override public float fireCooldownMultiplier() { return 0.5f; }
+        };
+        Player tank = new Player(0, 0, (health, maxHealth) -> health < maxHealth
+                ? boosted : TankStatePolicy.byHealth(health, maxHealth));
+        assertEquals(1f, tank.getMovementSpeedMultiplier());
+
+        tank.takeDamage(1);
+        tank.setMovementProgress(0f);
+
+        assertSame(boosted, tank.getState());
+        assertTrue(tank.updateMovement(0.75f, 1f));
+        assertEquals(1f, tank.getMovementProgress());
+    }
+
     @Test
     void healthThresholdsSelectLightMediumAndHeavyStates() {
         Player tank = new Player(0, 0);

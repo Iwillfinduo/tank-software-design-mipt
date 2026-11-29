@@ -1,5 +1,6 @@
 /**
- * Infrastructure output adapters for the rendering ports. This package may
- * depend on LibGDX, while domain entities do not depend on these adapters.
+ * LibGDX output adapters translate domain coordinates and movement progress
+ * into screen positions. The renderers draw the current model snapshot and the
+ * world owns the simulation tick.
  */
 package ru.mipt.bit.platformer.domain.render;
