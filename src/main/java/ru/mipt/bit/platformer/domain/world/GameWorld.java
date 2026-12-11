@@ -15,12 +15,15 @@ import java.util.Random;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.Iterator;
+import java.util.Map;
+import java.util.IdentityHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import com.badlogic.gdx.math.GridPoint2;
 import ru.mipt.bit.platformer.util.Direction;
 
 import static com.badlogic.gdx.math.MathUtils.isEqual;
 
+/** Domain model for cell occupancy, actions, and simulation time. */
 public class GameWorld {
     private final Player player;
     private final ArrayList<Obstacle> obstacles;
@@ -30,6 +33,8 @@ public class GameWorld {
     private final Set<GridPoint2> reserved = new HashSet<>();
     private final ArrayList<Bullet> bullets = new ArrayList<>();
     private final List<WorldObserver> observers = new CopyOnWriteArrayList<>();
+    private final Set<Tank> removedTanks = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<Tank, Float> movementSpeeds = new IdentityHashMap<>();
 
     public GameWorld() {
         this(new Player(1, 1), List.of(new Obstacle(1, 3)), List.of(), -1, -1);
@@ -108,13 +113,20 @@ public class GameWorld {
     public int getHeight() { return height; }
 
     public Bullet shoot(Tank shooter) {
-        if (shooter == null || !shooter.isAlive()) return null;
-        return shoot(shooter, rotationDirection(shooter.getRotation()));
+        return shooter == null ? null : registerBullet(shooter.shoot());
+    }
+
+    /** Attempts a shot in the tank's current direction with the given base cooldown in seconds. */
+    public Bullet shoot(Tank shooter, float baseCooldown) {
+        return shooter == null ? null : registerBullet(shooter.shoot(baseCooldown));
     }
 
     public Bullet shoot(Tank shooter, Direction direction) {
-        if (shooter == null || direction == null || !shooter.isAlive()) return null;
-        Bullet bullet = new Bullet(shooter, direction);
+        return shooter == null ? null : registerBullet(shooter.shoot(direction));
+    }
+
+    private Bullet registerBullet(Bullet bullet) {
+        if (bullet == null) return null;
         bullets.add(bullet);
         added(bullet);
         return bullet;
@@ -125,9 +137,16 @@ public class GameWorld {
         Iterator<Bullet> iterator = bullets.iterator();
         while (iterator.hasNext()) {
             Bullet bullet = iterator.next();
-            handleBulletCollision(bullet);
+            for (GridPoint2 cell : bullet.getTraversedCells()) {
+                handleBulletCollision(bullet, cell);
+                if (!bullet.isAlive()) break;
+            }
             bullet.update(deltaTime);
-            handleBulletCollision(bullet);
+            for (GridPoint2 cell : bullet.getTraversedCells()) {
+                handleBulletCollision(bullet, cell);
+                if (!bullet.isAlive()) break;
+            }
+            bullet.finishInitialFrame();
             if (!bullet.isAlive()) {
                 iterator.remove();
                 removed(bullet);
@@ -135,7 +154,16 @@ public class GameWorld {
         }
     }
 
-    public void liveTick(float deltaTime) { updateBullets(deltaTime); }
+    /** Advances weapon clocks, cell movement, and projectiles by finite non-negative seconds. */
+    public void liveTick(float deltaTime) {
+        player.advanceFireCooldown(deltaTime);
+        for (Enemy enemy : enemies) enemy.advanceFireCooldown(deltaTime);
+        for (Map.Entry<Tank, Float> entry : movementSpeeds.entrySet()) {
+            Tank tank = entry.getKey();
+            if (tank.isAlive() && !removedTanks.contains(tank)) updateMovement(tank, deltaTime, entry.getValue());
+        }
+        updateBullets(deltaTime);
+    }
     public void updateProjectiles(float deltaTime) { updateBullets(deltaTime); }
 
     private boolean isObstacle(GridPoint2 cell) {
@@ -143,8 +171,12 @@ public class GameWorld {
     }
 
     private void handleBulletCollision(Bullet bullet) {
+        handleBulletCollision(bullet, bullet.getPosition());
+    }
+
+    private void handleBulletCollision(Bullet bullet, GridPoint2 cell) {
         if (!bullet.isAlive()) return;
-        GridPoint2 cell = bullet.getPosition();
+        if (bullet.isInitialFrame() && cell.equals(bullet.getInitialCell())) return;
         if (!isInside(cell) || isObstacle(cell)) {
             bullet.remove();
             return;
@@ -161,23 +193,28 @@ public class GameWorld {
         if (target != null) {
             target.takeDamage(bullet.getDamage());
             bullet.remove();
-            removeDefeatedEnemy(target);
+            if (!target.isAlive()) removeTank(target);
         }
     }
 
     private Bullet bulletAt(GridPoint2 cell, Bullet excluded) {
         for (Bullet other : bullets) {
-            if (other != excluded && other.isAlive() && other.getPosition().equals(cell)) {
+            if (other != excluded && other.isAlive()
+                    && (other.getPosition().equals(cell) || other.getTraversedCells().contains(cell))) {
                 return other;
             }
         }
         return null;
     }
 
-    private void removeDefeatedEnemy(Tank target) {
-        if (target instanceof Enemy enemy && !enemy.isAlive() && enemies.remove(enemy)) {
-            removed(enemy);
-        }
+    public void removeTank(Tank tank) {
+        if (tank == null || !removedTanks.add(tank)) return;
+        reserved.remove(tank.getPosition());
+        reserved.remove(tank.getDestination());
+        movementSpeeds.remove(tank);
+        tank.setMovementProgress(1f);
+        if (tank instanceof Enemy enemy) enemies.remove(enemy);
+        removed(tank);
     }
 
     private Tank targetAt(GridPoint2 cell, Tank owner) {
@@ -193,12 +230,18 @@ public class GameWorld {
         return Direction.RIGHT;
     }
 
+    /**
+     * Checks the half-open cell bounds {@code [0, width) x [0, height)}.
+     * A negative width represents an unbounded world.
+     */
     public boolean isInside(GridPoint2 cell) {
         return width < 0 || (cell.x >= 0 && cell.y >= 0 && cell.x < width && cell.y < height);
     }
 
+    /** Reserves both cells and starts one move if its destination is in bounds and free. */
     public boolean startMovement(Tank tank, Direction direction) {
-        if (tank == null || direction == null || tank.isMoving()) return false;
+        if (tank == null || direction == null || !tank.isAlive()
+                || removedTanks.contains(tank) || tank.isMoving()) return false;
         GridPoint2 destination = direction.move(tank.getPosition());
         if (!isInside(destination) || reserved.contains(tank.getPosition())
                 || reserved.contains(destination) || isBlocked(destination, tank)) return false;
@@ -210,22 +253,39 @@ public class GameWorld {
         return true;
     }
 
+    /** Registers a positive finite base duration in seconds per cell for {@link #liveTick(float)}. */
+    public void registerMovementSpeed(Tank tank, float speed) {
+        if (tank != null && Float.isFinite(speed) && speed > 0) movementSpeeds.put(tank, speed);
+    }
+
     public boolean isBlocked(GridPoint2 cell) {
         return isBlocked(cell, null);
     }
 
     private boolean isBlocked(GridPoint2 cell, Tank moving) {
         for (Obstacle obstacle : obstacles) if (obstacle.getPosition().equals(cell)) return true;
-        if (player != moving && (player.getPosition().equals(cell) || player.getDestination().equals(cell))) return true;
+        if (!removedTanks.contains(player) && player.isAlive() && player != moving
+                && (player.getPosition().equals(cell) || player.getDestination().equals(cell))) return true;
         for (Enemy enemy : enemies) {
-            if (enemy != moving && (enemy.getPosition().equals(cell) || enemy.getDestination().equals(cell))) return true;
+            if (!removedTanks.contains(enemy) && enemy.isAlive() && enemy != moving
+                    && (enemy.getPosition().equals(cell) || enemy.getDestination().equals(cell))) return true;
         }
         return false;
     }
 
-    public void finishMovement(Tank tank) {
+    void finishMovement(Tank tank) {
         reserved.remove(tank.getPosition());
         reserved.remove(tank.getDestination());
         tank.reachDestination();
+    }
+
+    public boolean updateMovement(Tank tank, float deltaTime, float movementSpeed) {
+        if (tank == null || removedTanks.contains(tank) || !tank.isAlive()) return false;
+        boolean finished = tank.updateMovement(deltaTime, movementSpeed);
+        movementSpeeds.put(tank, movementSpeed);
+        if (finished) {
+            finishMovement(tank);
+        }
+        return finished;
     }
 }

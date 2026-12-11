@@ -15,8 +15,7 @@ import com.badlogic.gdx.math.Vector2;
 
 import java.util.NoSuchElementException;
 
-import static com.badlogic.gdx.math.MathUtils.clamp;
-
+/** LibGDX helpers for tile geometry and rendering. */
 public final class GdxGameUtils {
 
     private GdxGameUtils() {
@@ -35,16 +34,15 @@ public final class GdxGameUtils {
 
     public static <L extends MapLayer> L getSingleLayer(Map map) {
         MapLayers layers = map.getLayers();
-        switch (layers.size()) {
-            case 0:
-                throw new NoSuchElementException("Map has no layers");
-            case 1:
+        return switch (layers.size()) {
+            case 0 -> throw new NoSuchElementException("Map has no layers");
+            case 1 -> {
                 @SuppressWarnings("unchecked")
                 L layer = (L) layers.iterator().next();
-                return layer;
-            default:
-                throw new IllegalArgumentException("Map has more than one layer");
-        }
+                yield layer;
+            }
+            default -> throw new IllegalArgumentException("Map has more than one layer");
+        };
     }
 
     public static Rectangle moveRectangleAtTileCenter(TiledMapTileLayer tileLayer, Rectangle rectangle, GridPoint2 tileCoordinates) {
@@ -80,10 +78,6 @@ public final class GdxGameUtils {
         return new Rectangle()
                 .setWidth(region.getRegionWidth())
                 .setHeight(region.getRegionHeight());
-    }
-
-    public static float continueProgress(float previousProgress, float deltaTime, float speed) {
-        return clamp(previousProgress + deltaTime / speed, 0f, 1f);
     }
 
     private static Vector2 calculateTileCenter(TiledMapTileLayer tileLayer, GridPoint2 tileCoordinates) {
